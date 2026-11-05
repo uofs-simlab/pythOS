@@ -270,7 +270,7 @@ def get_amplification_coeffs(R_eq):
     return e, deg1, deg2
 
 
-def solve_l_stability(e, deg1, deg2, target_symbol):
+def solve_l_stability_old(e, deg1, deg2, target_symbol):
     """
     Zero out the highest-degree numerator term (the (deg1, deg2) corner) to obtain nearly L-stable behaviour
 
@@ -286,6 +286,64 @@ def solve_l_stability(e, deg1, deg2, target_symbol):
     sol = solve(Eq(high_deg_term, 0), target_symbol, dict=True)
 
     return sol
+
+def solve_l_stability(tableau):
+    """
+    Zero out the highest-degree numerator term (the (deg1, deg2) corner) to obtain as close to L-stable behaviour as possible.
+    If multiple free parameters would work to do this, one is chosen arbitrarily.
+
+    What does "corner" mean? For example, in the following scenario:
+
+         z2^0 z2^1 z2^2
+    z1^0 e00  e01  e02
+    z1^1 e10  e11  e12
+    z1^3 e20  e21  e22
+
+    e22 would be the "corner"
+
+    Will raise a ValueError if not parameter can zero out the corner
+    """
+
+    def count_tableau_occurrences(tableau, symbol):
+        """
+        Count how many tableau entries (c, A1, A2, b1, b2) contain the given symbol.
+        A low count means the parameter is lightly coupled to the rest of the method,
+        so using it up to zero the corner coefficient constrains the design the least.
+        """
+        count = 0
+        for M in (tableau.c, tableau.A1, tableau.A2, tableau.b1, tableau.b2):
+            for val in M:
+                # .has() is True if the symbol appears anywhere inside the expression
+                if val.has(symbol):
+                    count += 1
+        return count
+
+    # Get R & the amplification coefficients (the e values)
+    R_eq = R(tableau)
+    e, deg1, deg2 = get_amplification_coeffs(R_eq)
+
+    # Get the corner
+    corner = e[(deg1, deg2)]
+    corner_numerator, corner_denominator = fraction(together(corner))
+    # Get symbols that appear in the denominator of R. We cannot change these.
+    denominator_symbols = fraction(R_eq)[1].free_symbols
+
+    # Get the parameters that we are allowed to solve for
+    candidates = []
+    for s in corner.free_symbols:
+        # Exclude symbols that are in the denominator of R or degree != 1
+        if s not in denominator_symbols and Poly(corner_numerator, s).degree() == 1:
+            candidates.append((count_tableau_occurrences(tableau, s), str(s), s))
+    
+    if len(candidates) == 0:
+        raise ValueError("No free params can zero the corner! Corner: " + str(corner))
+    
+    print(candidates)
+    chosen = candidates[0][2]
+
+    solution = solve(Eq(corner_numerator, 0), chosen, dict=True)[0]
+    tableau.subs(solution)
+    return solution
 
 
 def get_min_a_stability(R_eq, min_val, max_val=10, a_step=0.01, y_range=5, grid_size=4):

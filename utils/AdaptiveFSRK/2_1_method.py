@@ -47,31 +47,21 @@ tableau = fsrk.AdaptiveFSRKTableau(
 )
 
 # Get the order conditions from RootedTrees.jl
-conditions = tableau.get_order_conds(2)
-utils.print_equations(conditions, "Order conditions found by RootedTrees.jl:")
+order_conditions = tableau.get_order_conds(2)
+utils.print_equations(order_conditions, "Order conditions found by RootedTrees.jl:")
 
-# Impose restrictions from portero paper
-# TODO: Generalize! Where do these come from?
-"""
-e2 = Matrix([0,1,0,0])
-e4 = Matrix([0,0,0,1])
-restrictions = [
-    Eq((tableau.A1 * tableau.e), tableau.c),                 # A1*e = c
-    Eq((e2.T * tableau.A2 * tableau.e)[0,0], tableau.c[1]),  # e2^T*A2*e = c1
-    Eq((e4.T * tableau.A2 * tableau.e)[0,0], tableau.c[3]),  # e4^T*A2*e = c3 
-]
-"""
-restrictions = tableau.get_stage_order_conds(
+# Impose stage order condition restrictions
+stage_order_conditions = tableau.get_stage_order_conds(
     1,
     row_selection={
         1: None,       # All rows of A1
         2: [2, 4],     # Rows 2 and 4 of A2
     }
 )
-utils.print_equations(restrictions, "Stage order conditions:")
+utils.print_equations(stage_order_conditions, "Stage order conditions:")
 
 # Combine all equations
-equations = conditions + restrictions
+equations = order_conditions + stage_order_conditions
 
 # Get all symbols in all conditions
 unknowns = set()
@@ -88,16 +78,12 @@ for un in unknowns:
 #       parameters, and when that happens we can remove the block below. 
 unknowns.remove(Symbol('b_3', real=True))
 unknowns.remove(Symbol('b_4', real=True))
-unknowns.remove(Symbol('a_33', real=True))
-unknowns.remove(Symbol('a_43', real=True))
-unknowns.remove(Symbol('a_44', real=True))
 
 print(f"There are {len(unknowns)} unknowns:")
 for un in unknowns:
     print(un)
 
 solutions = solve(equations, unknowns, dict=True)
-print(solutions)
 print("Solutions:")
 for symbol in solutions[0]:
     print(f"{symbol} = {solutions[0][symbol]}")
@@ -110,16 +96,7 @@ a_3_3, a_4_4, a = symbols('a_33 a_44 a', real=True)
 tableau.subs({a_3_3: a, a_4_4: a})
 
 # Get amplification function R & coefficients
-R_eq = fsrk.R(tableau)
-e, deg1, deg2 = fsrk.get_amplification_coeffs(R_eq)
-
-# For this method, a_4_3 is the right variable to zero out the highest degree coefficient
-# Will be different for other methods
-a_4_3 = Symbol('a_43', real=True)
-
-# Use the above symbol to obtain nearly l-stable behaviour
-l_stability_solution = fsrk.solve_l_stability(e, deg1, deg2, a_4_3)
-tableau.subs(l_stability_solution[0])
+l_stability_solution = fsrk.solve_l_stability(tableau)
 
 # Recompute R after the l-stability substitution
 R_eq_l_stable = fsrk.R(tableau)
