@@ -8,6 +8,17 @@ from juliacall import Main as jl
 
 jl.seval("using RootedTrees, SymPyPythonCall")
 
+# Define functions in julia to convert Sympy matrices & vectors (1D matrix) to Julia arrays
+jl.seval("""
+    function matrix_to_array(A)
+        return [SymPyPythonCall.Sym(A[i, j]) for i in 1:size(A, 1), j in 1:size(A, 2)]
+    end
+
+    function vector_to_array(b)
+        return [SymPyPythonCall.Sym(b[i]) for i in 1:length(b)]
+    end
+""")
+
 
 class AdaptiveFSRKTableau(object):    
     m = 2 # Hardcoded for now. This will be an FSRK2 method
@@ -32,23 +43,12 @@ class AdaptiveFSRKTableau(object):
         self.n_stages = shape(c)[0]
         self.e = Matrix([1]*self.n_stages)
     
-    def get_order_conds(self, P: int):
+    def get_order_residuals(self, P: int):
         """
-        Use a RootedTrees.jl to get order conditions for this tableau
+        Uses RootedTrees.jl to get order conditions for only order P for this tableau
 
         P: The order to obtain conditions for
         """
-        
-        # Define functions in julia to convert Sympy matrices & vectors (1D matrix) to Julia arrays
-        jl.seval("""
-            function matrix_to_array(A)
-                return [SymPyPythonCall.Sym(A[i, j]) for i in 1:size(A, 1), j in 1:size(A, 2)]
-            end
-
-            function vector_to_array(b)
-                return [SymPyPythonCall.Sym(b[i]) for i in 1:length(b)]
-            end
-        """)
 
         # Get all symbols in the tableau
         symbols = {}
@@ -65,14 +65,33 @@ class AdaptiveFSRKTableau(object):
 
         # Use RootedTrees to obtain order conditions
         ark = jl.AdditiveRungeKuttaMethod([jl_A1, jl_A2], [jl_b1, jl_b2])
+        residuals = []
+        for t in jl.BicoloredRootedTreeIterator(P):
+            residual = jl.residual_order_condition(t, ark)
+            expr = factor(sympify(str(residual), locals=symbols))
+            residuals.append(expr)
+        
+        return residuals
+
+    def get_all_order_conds(self, P: int):
+        """
+        Uses RootedTrees.jl to get order conditions for every order 1, 2, ..., P for this tableau
+
+        P: The order to obtain conditions up to
+        """
+        
         conditions = []
 
         for p in range(1, P+1):
-            for t in jl.BicoloredRootedTreeIterator(p):
-                residual = jl.residual_order_condition(t, ark)
-                # Convert to SymPy equation usable in python
-                eq = Eq(sympify(str(residual), locals=symbols), 0)
-                conditions.append(eq)
+            residuals = self.get_order_residuals(p)
+            print(residuals)
+            equations = []
+            for residual in residuals:
+                eq = Eq(residual, 0)
+                if eq is not S.true and eq is not S.false:
+                    equations.append(eq)
+            
+            conditions += equations
 
         return conditions
     
@@ -118,8 +137,6 @@ class AdaptiveFSRKTableau(object):
                     if condition is not S.true and condition is not S.false:
                         conditions.append(condition)
 
-                    
-        
         return conditions
     
     def subs(self, sub_dict):
@@ -398,3 +415,23 @@ def get_min_a_stability(R_eq, min_val, max_val=10, a_step=0.01, y_range=5, grid_
         value += a_step
 
     return None  # no stable unknown found up to max_val
+
+
+def leading_error_coefficient(tableau, p, weights):
+    """
+    Get the leading error coefficient for tableau with order p
+
+    tableau: the FSRK tableau to get error coefficient of
+    p: The order of the FSRK tableau
+    weights: the weights of each order condition
+    """
+
+    residuals = tableau.get_order_residuals(p + 1)
+
+    coefficient = 0
+    for i in range(len(residuals)):
+        r = residuals[i]
+        w = weights[i]
+        coefficient += w * r**2
+
+    return expand(coefficient)

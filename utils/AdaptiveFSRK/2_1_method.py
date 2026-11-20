@@ -46,8 +46,10 @@ tableau = fsrk.AdaptiveFSRKTableau(
     b2=Matrix([0, Symbol('b_2', real=True), 0, Symbol('b_4', real=True)])
 )
 
+ORDER = 2
+
 # Get the order conditions from RootedTrees.jl
-order_conditions = tableau.get_order_conds(2)
+order_conditions = tableau.get_all_order_conds(ORDER)
 utils.print_equations(order_conditions, "Order conditions found by RootedTrees.jl:")
 
 # Impose stage order condition restrictions
@@ -95,7 +97,7 @@ for sol in solutions:
 a_3_3, a_4_4, a = symbols('a_33 a_44 a', real=True)
 tableau.subs({a_3_3: a, a_4_4: a})
 
-# Get amplification function R & coefficients
+# Get L-stable solution
 l_stability_solution = fsrk.solve_l_stability(tableau)
 
 # Recompute R after the l-stability substitution
@@ -112,7 +114,7 @@ A1, A2 = tableau.A1, tableau.A2
 e = tableau.e
 
 c_sq = Matrix([ci**2 for ci in c])
- 
+""" 
 # Terms come from the Portero paper
 # TODO: Generalize! Where do these terms come from? Paper does not make this clear.
 term1 = 2*((b1.T * c_sq)[0] - Rational(1,3))**2
@@ -126,10 +128,11 @@ term8 = ((b1.T * A1 * A2 * e)[0] - Rational(1,6))**2
 term9 = ((b2.T * A1 * A2 * e)[0] - Rational(1,6))**2
 
 error_coeff = simplify(term1+term2+term3+term4+term5+term6+term7+term8+term9)
+"""
 
-
-b_3 = Symbol('b_3', real=True)
 a = Symbol('a', real=True)
+b_3 = Symbol('b_3', real=True)
+error_coeff = fsrk.leading_error_coefficient(tableau, ORDER, [2, 2, 2, 2, 1, 1, 1, 1, 4, 4, 1, 1, 4, 4])
 
 # fix b_4 first
 # TODO: Why is b_4 = 3/4 ? Portero paper sets this value, doesn't clearly state how this was found.
@@ -139,6 +142,8 @@ print(f"Coefficient of leading term of local error: {error_coeff_final}")
 
 # unconstrained critical point
 solutions = solve([diff(error_coeff_final, a), diff(error_coeff_final, b_3)], [a, b_3], dict=True)
+print(solutions)
+
 a_val = solutions[0][a]
 
 if a_val < a_stable:
