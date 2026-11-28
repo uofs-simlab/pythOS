@@ -20,8 +20,10 @@ I am currently working towards generalizing the code as much as possible. Curren
 - [x] Be able to replicate the Portero 2(1) method
 - [x] Generating order conditions using RootedTrees.jl
 - [x] Generating stage order conditions
-- [ ] Generalize the a-stability code
-- [ ] Generalize the l-stability code
+- [x] Generalize the a-stability code
+- [x] Generalize the l-stability code
+- [ ] Determine free parameters automatically
+- [ ] Generalize error coefficient
 - [ ] Test the code with other Portero FSRK2 methods
 - [ ] Potentially generalize to any FSRKm method
 

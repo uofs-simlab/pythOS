@@ -107,32 +107,9 @@ print("Getting a stability condition, please wait, this may take awhile...")
 a_stable = fsrk.get_min_a_stability(R_eq_l_stable, 0.5, grid_size=16)
 print(f"a-stability condition: a >= {a_stable}")  # should be close to 2.35 (= 47/20)
 
-c = tableau.c
-C = diag(*c)
-b1, b2 = tableau.b1, tableau.b2
-A1, A2 = tableau.A1, tableau.A2
-e = tableau.e
-
-c_sq = Matrix([ci**2 for ci in c])
-""" 
-# Terms come from the Portero paper
-# TODO: Generalize! Where do these terms come from? Paper does not make this clear.
-term1 = 2*((b1.T * c_sq)[0] - Rational(1,3))**2
-term2 = 3*((b2.T * c_sq)[0] - Rational(1,3))**2
-term3 = ((b1.T * C * A2 * e)[0] - Rational(1,3))**2
-term4 = 2*((b1.T * A1 * c)[0] - Rational(1,6))**2
-term5 = 3*((b1.T * A2 * c)[0] - Rational(1,6))**2
-term6 = 2*((b2.T * A1 * c)[0] - Rational(1,6))**2
-term7 = 3*((b2.T * A2 * c)[0] - Rational(1,6))**2
-term8 = ((b1.T * A1 * A2 * e)[0] - Rational(1,6))**2
-term9 = ((b2.T * A1 * A2 * e)[0] - Rational(1,6))**2
-
-error_coeff = simplify(term1+term2+term3+term4+term5+term6+term7+term8+term9)
-"""
-
 a = Symbol('a', real=True)
 b_3 = Symbol('b_3', real=True)
-error_coeff = fsrk.leading_error_coefficient(tableau, ORDER, [2, 2, 2, 2, 1, 1, 1, 1, 4, 4, 1, 1, 4, 4])
+error_coeff = fsrk.get_leading_error_coefficient(tableau, ORDER, [2, 2, 2, 2, 1, 1, 1, 1, 4, 4, 1, 1, 4, 4])
 
 # fix b_4 first
 # TODO: Why is b_4 = 3/4 ? Portero paper sets this value, doesn't clearly state how this was found.

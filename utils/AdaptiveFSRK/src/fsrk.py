@@ -208,44 +208,6 @@ class AdaptiveFSRKTableau(object):
         print(string)
 
 
-def get_order_conds(p: int, tableau: AdaptiveFSRKTableau):
-    """
-    Return order conditions equations for adaptive FSRK method with target order p
-    Will return a list of sympy equations. If an empty list is returned, it means he function does not support the given order p.
-    """
-
-    if p == 2:
-        expressions = []
-
-        expr = Eq((tableau.b1.T * tableau.e)[0], 1)
-        expressions.append(expr)
-
-        expr = Eq((tableau.b2.T * tableau.e)[0], 1)
-        expressions.append(expr)
-
-        expr = Eq((tableau.b1.T * tableau.c)[0], Rational(1, 2)) # Rational(1, 2) == 1 / 2
-        expressions.append(expr)
-
-        expr = Eq((tableau.b2.T * tableau.c)[0], Rational(1, 2))
-        expressions.append(expr)
-
-        expr = Eq((tableau.b1.T * tableau.A1 * tableau.e)[0], Rational(1, 2))
-        expressions.append(expr)
-
-        expr = Eq((tableau.b2.T * tableau.A1 * tableau.e)[0], Rational(1, 2))
-        expressions.append(expr)
-
-        expr = Eq((tableau.b1.T * tableau.A2 * tableau.e)[0], Rational(1, 2))
-        expressions.append(expr)
-
-        expr = Eq((tableau.b2.T * tableau.A2 * tableau.e)[0], Rational(1, 2))
-        expressions.append(expr)
-    else:
-        return []
-
-    return expressions
-
-
 def R(tableau: AdaptiveFSRKTableau):
     """
     Get amplification function for an FSRK2 tableau
@@ -286,23 +248,6 @@ def get_amplification_coeffs(R_eq):
 
     return e, deg1, deg2
 
-
-def solve_l_stability_old(e, deg1, deg2, target_symbol):
-    """
-    Zero out the highest-degree numerator term (the (deg1, deg2) corner) to obtain nearly L-stable behaviour
-
-    e: The amplification coefficients
-    deg1: highest degree of z_1
-    deg2: highest degree of z_2
-    target_symbol: Symbol that will be used to zero out the term
-
-    Returns the solution
-    """
-    high_deg_term = e[(deg1, deg2)]
-
-    sol = solve(Eq(high_deg_term, 0), target_symbol, dict=True)
-
-    return sol
 
 def solve_l_stability(tableau):
     """
@@ -417,7 +362,7 @@ def get_min_a_stability(R_eq, min_val, max_val=10, a_step=0.01, y_range=5, grid_
     return None  # no stable unknown found up to max_val
 
 
-def leading_error_coefficient(tableau, p, weights):
+def get_leading_error_coefficient(tableau, p, weights):
     """
     Get the leading error coefficient for tableau with order p
 
