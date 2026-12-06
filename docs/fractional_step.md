@@ -61,6 +61,22 @@ It takes as inputs:
 	There are a variety of built-in options, including [ANALYTIC](#analytic), [ADAPTIVE](#adaptive-methods), various [Runge-Kutta methods](#runge-kutta-methods), various [EPI methods](#epi-methods), various [EPIRK methods](#epirk-methods), and methods from [Irksome](#irksome)
 
 
+### Equal fixed substeps
+
+Use `solver_parameters={1: {"n_steps": 4}}` to run four equal steps of
+operator 1's fixed Runge–Kutta or fixed Irksome method in each of its
+splitting intervals. Operator keys are one-based. Counts must be positive
+integers and default to one. Substep times follow the signed interval.
+For a substep starting at $t_i$ with signed size $h$, stage $j$ uses
+$t_i + c_j h$. The tableau determines $c_j$, which can lie outside $[0, 1]$.
+
+This option is unavailable for analytic or adaptive sub-integrators, EPIRK,
+ADI methods, and average Godunov. EPI multistep uses its own `n_steps`
+control and retains its default of 20. That count goes to EPI and is removed
+from the options passed to any SUNDIALS exponential solver constructor.
+Substepping restores borrowed Firedrake time coefficients to their entry
+values, including the step-size coefficient for a fixed Irksome stepper.
+
 ## Method Specification
 ### Defined Fractional step Methods
 The pre-defined 2-splitting methods are listed here

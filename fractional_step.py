@@ -7,6 +7,7 @@ from scipy.integrate import solve_ivp
 import sys
 import time as timeos
 import csv
+from operator import index
 
 try:
     from firedrake import Function, Constant, replace, CheckpointFile, Form
@@ -37,6 +38,23 @@ except Exception as e:
     IDA = type(None)
     SundialsExode = type(None)
 
+def _substep_count(value):
+    """Return a positive integer count without treating booleans as integers."""
+    if isinstance(value, (bool, np.bool_)):
+        raise TypeError("n_steps must be a positive integer")
+    try:
+        count = index(value)
+    except TypeError:
+        raise TypeError("n_steps must be a positive integer") from None
+    if count < 1:
+        raise ValueError("n_steps must be a positive integer")
+    return count
+
+
+def _clock_value(time):
+    return time.values()[0].item() if isinstance(time, Constant) else time
+
+
 def time_step(function, delta_t, y, initial_t,
                     tableau, restore=False, **kwargs):
     """
@@ -59,34 +77,65 @@ def time_step(function, delta_t, y, initial_t,
         type depends on type of initial_y
         the approximate value of y after the given delta_t
     """
+    has_substeps = 'n_steps' in kwargs
+    count = _substep_count(kwargs.pop('n_steps', 1))
     if delta_t == 0:
         return y
+    if isinstance(tableau, EmbeddedTableau) and has_substeps:
+        raise ValueError("n_steps requires a fixed-step tableau")
     if isinstance(tableau, Tableau):
-        f=tableau.y_step(function, y, initial_t, delta_t, **kwargs)
-        if isinstance(y, Function):
-            if delta_t.imag != 0:
-                y.assign(y + complex(delta_t) * f)
-            elif isinstance(delta_t, complex):
-                y.assign(y + complex(delta_t) * f)
-            else:
-                y.assign(y + float(delta_t) * f)
-        else:
-            y+=delta_t*f
+        h = delta_t / count
+        constant_clock = has_substeps and isinstance(initial_t, Constant)
+        start = _clock_value(initial_t) if constant_clock else initial_t
+        try:
+            for i in range(count):
+                t = initial_t
+                if i:
+                    if constant_clock:
+                        initial_t.assign(start + i*h)
+                    else:
+                        t = start + i*h
+                f = tableau.y_step(function, y, t, h, **kwargs)
+                if isinstance(y, Function):
+                    scale = complex(h) if h.imag != 0 or isinstance(h, complex) else float(h)
+                    y.assign(y + scale * f)
+                else:
+                    y += h*f
+        finally:
+            if constant_clock:
+                initial_t.assign(start)
     elif isinstance(tableau, tuple) and isinstance(tableau[0], EPIRKMethod):
+        if has_substeps:
+            raise ValueError("n_steps is not supported by EPIRK")
         tableau, info = tableau
         y = tableau.step(function, initial_t, y, delta_t, info, **kwargs)
     elif isinstance(tableau, tuple) and isinstance(tableau[0], EpiMultistep):
+        if has_substeps:
+            kwargs['n_steps'] = count
         tableau, info = tableau
         y = tableau.solve(function, initial_t, y, delta_t, options=info, **kwargs)
     else:
-        if restore:
-            yi = Function(tableau.u0)
-        tableau.u0.assign(y)
-        tableau.dt.assign(delta_t)
-        tableau.advance()
-        if restore:
-            y.assign(tableau.u0)
-            tableau.u0.assign(yi)
+        previous_y = Function(tableau.u0) if restore else None
+        h = delta_t / count
+        if has_substeps:
+            start = _clock_value(initial_t)
+            previous_time = _clock_value(tableau.t)
+            previous_dt = _clock_value(tableau.dt)
+        try:
+            tableau.u0.assign(y)
+            tableau.dt.assign(h)
+            for i in range(count):
+                if has_substeps:
+                    tableau.t.assign(start + i*h)
+                tableau.advance()
+            if restore:
+                y.assign(tableau.u0)
+        finally:
+            if has_substeps:
+                tableau.t.assign(previous_time)
+                tableau.dt.assign(previous_dt)
+            if restore:
+                tableau.u0.assign(previous_y)
     return y
 
 def time_step_analytic(function, delta_t, y, initial_t):
@@ -202,6 +251,14 @@ def process_os_options(functions, initial_y, initial_t, delta_t, alpha, methods,
                 tableau = epirk_methods[tableau]
             elif tableau in epi_methods:
                 tableau = EpiMultistep(epi_methods[tableau])
+            options = solver_options.get(k+1, {})
+            if step != 0 and 'n_steps' in options:
+                is_fixed_tableau = isinstance(tableau, Tableau) and not isinstance(tableau, EmbeddedTableau)
+                is_multistep_epi = isinstance(tableau, EpiMultistep)
+                is_fixed_irksome = isinstance(tableau, ButcherTableau) and options.get('adaptive_parameters') is None
+                is_analytic = methods.get((k+1,)) == 'ANALYTIC'
+                if is_analytic or not (is_fixed_tableau or is_multistep_epi or is_fixed_irksome):
+                    raise ValueError(f"n_steps is not supported for operator {k+1}'s sub-integrator")
             if isinstance(tableau, EpiMultistep) or isinstance(tableau, EPIRKMethod):
                 if k+1 in epi_options:
                     info = epi_options[k+1]
@@ -212,13 +269,15 @@ def process_os_options(functions, initial_y, initial_t, delta_t, alpha, methods,
                     info = ('kiops', 1e-10)
                         
                 if info[0] in ['CV_ADAMS', 'CV_BDF'] or 'ARKODE' in info[0] or 'ARKODE' in info[0][1]:
-                    options = solver_options[k+1] if k+1 in solver_options else {}
-                    info = (SundialsExode(initial_y, info[0], info[1][0], info[1][1], **options), info[1])
+                    constructor_options = dict(options)
+                    constructor_options.pop('n_steps', None)
+                    info = (SundialsExode(initial_y, info[0], info[1][0], info[1][1], **constructor_options), info[1])
                 tableau = (tableau, info)
             exact_flag = (tableau == 'ADAPTIVE')
             if isinstance(tableau, ButcherTableau):
-                options = solver_options[k+1] if k+1 in solver_options else {}
-                tableau = TimeStepper(function, tableau, initial_t, delta_t, initial_y, **options)
+                constructor_options = dict(options)
+                constructor_options.pop('n_steps', None)
+                tableau = TimeStepper(function, tableau, initial_t, delta_t, initial_y, **constructor_options)
             if tableau == 'ADAPTIVE':
                 if k+1 in ivp_methods:
                     tableau = ivp_methods[k+1]
@@ -367,6 +426,8 @@ def fractional_step_inner(functions, delta_t, initial_y, initial_t, final_t,
                         y2 = Function(y1)
                     if isinstance(function, Form):
                         function2 = replace(function, {y: y2})
+                    elif callable(function):
+                        function2 = function
                     elif len(function) == 2:
                         function2 = (replace(function[0], {y: y2}), function[1])
                     else:
@@ -554,6 +615,13 @@ def fractional_step(
         type depends on type of initial_y
         the approximate next value of y after the given delta_t
     """
+    for operator, options in solver_parameters.items():
+        if 'n_steps' in options:
+            if operator not in range(1, len(functions) + 1):
+                raise ValueError(f"n_steps requires a one-based operator index, got {operator}")
+            _substep_count(options['n_steps'])
+            if alpha in adi_list or alpha == 'average Godunov':
+                raise ValueError(f"n_steps is not supported by {alpha}")
     if isinstance(initial_y, Function):
         initial_y = initial_y
     elif np.size(initial_y)==1:
