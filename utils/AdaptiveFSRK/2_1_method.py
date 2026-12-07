@@ -47,22 +47,16 @@ tableau = fsrk.AdaptiveFSRKTableau(
 )
 
 ORDER = 2
+FREE_PARAMS = ["a_33", "a_43", "a_44", "b_3", "b_4"]
 
-# Get the order conditions from RootedTrees.jl
+# Get order conditions from RootedTrees.jl
 order_conditions = tableau.get_all_order_conds(ORDER)
 utils.print_equations(order_conditions, "Order conditions found by RootedTrees.jl:")
 
-# Impose stage order condition restrictions
-stage_order_conditions = tableau.get_stage_order_conds(
-    1,
-    row_selection={
-        1: None,       # All rows of A1
-        2: [2, 4],     # Rows 2 and 4 of A2
-    }
-)
+# Impose stage order conditions
+stage_order_conditions = tableau.get_stage_order_conds(ORDER - 1, {(1, 1): None, (1, 2): [2, 4]})
 utils.print_equations(stage_order_conditions, "Stage order conditions:")
 
-# Combine all equations
 equations = order_conditions + stage_order_conditions
 
 # Get all symbols in all conditions
@@ -70,71 +64,63 @@ unknowns = set()
 for eq in equations:
     unknowns.update(eq.free_symbols)
 
-print(f"There are {len(unknowns)} unknowns:")
-for un in unknowns:
-    print(un)
+# Ensure that needed parameters are free
+for name in FREE_PARAMS:
+    unknowns.discard(Symbol(name, real=True))
+# Get unknowns as list
+unknowns = sorted(unknowns, key=str)
+print(f"There are {len(unknowns)} unknowns and {len(equations)} equations.")
+print(unknowns)
 
-# Remove the symbols we want to remain as free parameters
-# TODO: We shouldn't need to ask for specific parameters to be free.
-#       The code that comes later needs to not depend on certain free
-#       parameters, and when that happens we can remove the block below. 
-unknowns.remove(Symbol('b_3', real=True))
-unknowns.remove(Symbol('b_4', real=True))
-
-print(f"There are {len(unknowns)} unknowns:")
-for un in unknowns:
-    print(un)
-
+# Solve for the unknowns
 solutions = solve(equations, unknowns, dict=True)
-print("Solutions:")
-for symbol in solutions[0]:
-    print(f"{symbol} = {solutions[0][symbol]}")
-
+print(f"solve() returned {len(solutions)} solutions:")
 for sol in solutions:
-    tableau.subs(sol)
+    print(sol)
+if len(solutions) != 1:
+    raise ValueError("Got multiple valid solutions!")
+tableau.subs(solutions[0])
 
-# From portero paper: Set a_3_3 = a_4_4 = a to simplify study of A-stability
-a_3_3, a_4_4, a = symbols('a_33 a_44 a', real=True)
-tableau.subs({a_3_3: a, a_4_4: a})
-
-# Get L-stable solution
-l_stability_solution = fsrk.solve_l_stability(tableau)
-
-# Recompute R after the l-stability substitution
-R_eq_l_stable = fsrk.R(tableau)
-
-print("Getting a stability condition, please wait, this may take awhile...")
-a_stable = fsrk.get_min_a_stability(R_eq_l_stable, 0.5, grid_size=16)
-print(f"a-stability condition: a >= {a_stable}")  # should be close to 2.35 (= 47/20)
-
+# Set all diagonal symbolic entries for A1 & A2 to be equal
 a = Symbol('a', real=True)
-b_3 = Symbol('b_3', real=True)
+fsrk.equalize_diagonals(tableau, [1, 2, 1, 2], a)
+
+fsrk.solve_l_stability(tableau)
+
+# Get which free parameters remain
+params = fsrk.get_free_symbols(tableau)
+print(f"Free parameters left: {params}")
+
 error_coeff = fsrk.get_leading_error_coefficient(tableau, ORDER, [2, 2, 2, 2, 1, 1, 1, 1, 4, 4, 1, 1, 4, 4])
+error_coeff = simplify(error_coeff)
+print(f"Coefficient of leading term of local error: {error_coeff}")
 
-# fix b_4 first
-# TODO: Why is b_4 = 3/4 ? Portero paper sets this value, doesn't clearly state how this was found.
-substitutions = {Symbol('b_4', real=True): Rational(3, 4)}
-error_coeff_final = simplify(error_coeff.subs(substitutions))
-print(f"Coefficient of leading term of local error: {error_coeff_final}")
+max_abs_R = fsrk.make_max_abs_R(tableau, params)
 
-# unconstrained critical point
-solutions = solve([diff(error_coeff_final, a), diff(error_coeff_final, b_3)], [a, b_3], dict=True)
-print(solutions)
+starts = []
+for v in (0.5, 1.0, 2.5):
+    starts.append([v] * len(params))
 
-a_val = solutions[0][a]
+bounds = []
+for p in params:
+    if str(p) == "b_3":
+        bounds.append((0.05, 10.0))
+    else:
+        bounds.append((None, None))
 
-if a_val < a_stable:
-    # constraint is binding: fix a = a_stable, re-minimize over b_3 only
-    a_val = a_stable
-    constrained = error_coeff_final.subs(a, a_stable)
-    b_3_val = solve(diff(constrained, b_3), b_3)[0]
-else:
-    b_3_val = solutions[0][b_3]
+best = fsrk.minimize_error(error_coeff, params, max_abs_R, starts, bounds)
+if best is None:
+    raise ValueError("No point found in given bounds")
 
-print(f"a={a_val}, b_3={b_3_val}")  # expect a=47/20, b_3=9/10
+values = {}
+snapped = []
+for i in range(len(params)):
+    values[params[i]] = Rational(float(best.x[i])).limit_denominator(20)
+    snapped.append(float(values[params[i]]))
+    print(f"{params[i]} = {best.x[i]:.6f} -> {values[params[i]]}")
 
-tableau.subs(substitutions)
-tableau.subs({a: a_val, b_3: b_3_val})
+print(f"max |R| on the grid at the snapped values: {max_abs_R(snapped):.8f} (must be <= 1)")
+tableau.subs(values)
 
 print("")
 print("EXPECTED TABLEAU:")

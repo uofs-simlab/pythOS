@@ -54,8 +54,8 @@ class AdaptiveFSRKTableau(object):
         symbols = {}
         for matrix in (self.A1, self.A2, self.b1, self.b2, self.baux1, self.baux2, self.c):
             for val in matrix:
-                if isinstance(val, Symbol):
-                    symbols[str(val)] = val
+                for s in val.free_symbols:
+                    symbols[str(s)] = s
         
         # Get A & b as julia arrays
         jl_A1 = jl.matrix_to_array(self.A1)
@@ -84,7 +84,6 @@ class AdaptiveFSRKTableau(object):
 
         for p in range(1, P+1):
             residuals = self.get_order_residuals(p)
-            print(residuals)
             equations = []
             for residual in residuals:
                 eq = Eq(residual, 0)
@@ -95,26 +94,21 @@ class AdaptiveFSRKTableau(object):
 
         return conditions
     
-    def get_stage_order_conds(self, Q: int, row_selection=None):
+    def get_stage_order_conds(self, Q: int, row_selection):
         """
         Get the stage order conditions for this tableau
 
         Q: The stage order to get conditions for
-        row_selection: Select rows to be used. None indicates all rows.
+        row_selection: Select rows to be used. None indicates all rows. Keyed by (q, i) where i = part 1 or 2
             Example using all rows of of A1, and only rows 2 & 4 of A2:
             {
-                1: None,
-                2: [2, 4]
+                (1, 1): None,
+                (1, 2): [2, 4]
             }
         """
 
         conditions = []
         C = diag(*self.c)
-
-        if row_selection == None:
-            row_selection = {
-                i: None for i in range(1, self.m + 1)
-            }
 
         for q in range(1, Q+1):
             for i in range(1, self.m + 1):
@@ -124,9 +118,9 @@ class AdaptiveFSRKTableau(object):
                     A = self.A2
                 
                 residual = (q * A * C**(q-1) * self.e) - (C**q * self.e)
-                rows = row_selection[i]
+                rows = row_selection.get((q, i))
 
-                if rows == None:
+                if rows is None:
                     rows = [r for r in range(1, self.n_stages + 1)]
 
                 for row in rows:
@@ -166,7 +160,7 @@ class AdaptiveFSRKTableau(object):
         new_baux1 = self.baux1 - tableau.baux1
         new_baux2 = self.baux2 - tableau.baux2
 
-        difference_tableau = AdaptiveFSRKTableau(new_c, new_A1, new_A2, new_b1, new_b2, new_baux1, new_baux2)
+        difference_tableau = AdaptiveFSRKTableau(new_c, new_A1, new_A2, new_baux1, new_baux2, new_b1, new_b2)
         return difference_tableau
 
     
@@ -206,6 +200,40 @@ class AdaptiveFSRKTableau(object):
         for c in range(col_count):
             string = string + f" {self.b2.col(0)[c]:8.4f}"
         print(string)
+
+
+def get_free_symbols(tableau):
+    """
+    Returns every free symbol in the tableau.
+    Outputs a list, where symbols are sorted alphabetically by name
+    """
+
+    found = set()
+    for M in (tableau.c, tableau.A1, tableau.A2, tableau.b1, tableau.b2):
+        for val in M:
+            found.update(val.free_symbols)
+    return sorted(found, key=str)
+
+
+def equalize_diagonals(tableau, stage_parts, symbol):
+    """
+    Replace every symbolic diagonal entry of A1 & A2 in the tableau with one symbol
+
+    Params:
+    tableau: The AdaptiveFSRKTableau to modify
+    stage_parts: which part of the splitting f = f1 + f2 each stage evaluates. Should be a list of values 1 or 2.
+    symbol: The symbol to replace it with
+    """
+    substitutions = {}
+    for k in range(len(stage_parts)):
+        if stage_parts[k] == 1:
+            d = tableau.A1[k, k]
+        else:
+            d = tableau.A2[k, k]
+        if d.is_Symbol:
+            substitutions[d] = symbol
+    tableau.subs(substitutions)
+    #return substitutions
 
 
 def R(tableau: AdaptiveFSRKTableau):
@@ -300,7 +328,6 @@ def solve_l_stability(tableau):
     if len(candidates) == 0:
         raise ValueError("No free params can zero the corner! Corner: " + str(corner))
     
-    print(candidates)
     chosen = candidates[0][2]
 
     solution = solve(Eq(corner_numerator, 0), chosen, dict=True)[0]
@@ -308,58 +335,73 @@ def solve_l_stability(tableau):
     return solution
 
 
-def get_min_a_stability(R_eq, min_val, max_val=10, a_step=0.01, y_range=5, grid_size=4):
+def make_max_abs_R(tableau, params, y_max=1e3, n_log=40):
     """
-    Find the smallest value of 'a' (starting from min_val) where
-    |R(i*y1, i*y2, a)| <= 1 for every y1, y2 checked.
-
-    Works by trying increasing values of a, one at a time, and for
-    each one checking a grid of (y1, y2) points to see if R ever
-    exceeds 1 in magnitude.
-
-    R_eq: the equation for R(z1, z2)
-    min_val: smallest value of a tested (will start here and increase)
-    max_val: largest value of a tested (will stop here)
-    a_step: amount to increase a by on each test
-    y_range: the grid of y1,y2 values to test will have each of its two dimensions range from -y_range to +y_range
-    grid_size = 4: size of the y1,y2 grid of starting points. If grid_size=4, there will be 16 total starting pairs
-                   (minimize() will be used for each pair and check other values beyond these 16)
+    Returns max_abs_R(p): max |R(i*y1, i*y2)| over a fixed symmetric log-spaced grid.
+    p is a list of numbers, one per symbol in params. Works for any number of
+    free symbols and stages (numeric linear solve, no symbolic inverse).
     """
-     
-    z_1, z_2 = symbols("z_1 z_2")
-    syms = R_eq.free_symbols
-    syms.remove(z_1)
-    syms.remove(z_2)
-    unknown = list(syms)[0]
+    f_A1 = lambdify(params, tableau.A1, 'numpy')
+    f_A2 = lambdify(params, tableau.A2, 'numpy')
+    f_b1 = lambdify(params, tableau.b1, 'numpy')
+    f_b2 = lambdify(params, tableau.b2, 'numpy')
+    n = tableau.n_stages
 
-    # Get R as a regular function (speeds things up)
-    R_numeric = lambdify((z_1, z_2, unknown), R_eq, 'numpy')
+    pos = np.logspace(-2, np.log10(y_max), n_log)
+    ys = np.concatenate([-pos[::-1], [0.0], pos])
+    Y1, Y2 = np.meshgrid(ys, ys)
+    z1 = 1j * Y1.flatten().reshape(-1, 1, 1)
+    z2 = 1j * Y2.flatten().reshape(-1, 1, 1)
+    N = z1.shape[0]
+    I = np.eye(n).reshape(1, n, n)
+    e = np.ones((N, n, 1))
 
-    # Function that minimize() will use and try to make as small as possible
-    def objective(y):
-        z1 = 1j * y[0] # recall in python j is the imaginary number
-        z2 = 1j * y[1]
+    def max_abs_R(p):
+        A1 = np.array(f_A1(*p), dtype=float).reshape(1, n, n)
+        A2 = np.array(f_A2(*p), dtype=float).reshape(1, n, n)
+        b1 = np.array(f_b1(*p), dtype=float).reshape(1, 1, n)
+        b2 = np.array(f_b2(*p), dtype=float).reshape(1, 1, n)
 
-        R = R_numeric(z1, z2, value)
+        M = I - z1 * A1 - z2 * A2
+        try:
+            x = np.linalg.solve(M, e)
+        except np.linalg.LinAlgError:
+            return 1e6
 
-        return -abs(R)
-    
-    # Increase value starting from min_val until we find a stable value
-    value = min_val
-    while value <= max_val:
-        max_magnitude = 0
-        starts = np.linspace(-y_range, y_range, grid_size)
-        for y1 in starts:
-            for y2 in starts:
-                y0 = np.array([y1, y2])
-                result = minimize(objective, y0)
-                max_magnitude = max(max_magnitude, -result.fun) # result.fun is the value that minimize returned
+        values = 1 + z1 * (b1 @ x) + z2 * (b2 @ x)
+        result = np.max(np.abs(values))
+        if not np.isfinite(result):
+            return 1e6
+        return float(result)
 
-        if max_magnitude <= 1:
-            return value
-        value += a_step
+    return max_abs_R
 
-    return None  # no stable unknown found up to max_val
+
+def minimize_error(error_coeff, params, max_abs_R, starts, bounds=None):
+    """
+    Minimize the leading error coefficient over params subject to max|R| <= 1.
+    starts: list of starting points (each a list, one number per param)
+    bounds: list of (low, high) per param, or None
+    """
+    f_err = lambdify(params, error_coeff, 'numpy')
+
+    def objective(p):
+        return float(f_err(*p))
+
+    def stability(p):
+        return 1.0 - max_abs_R(p)
+
+    best = None
+    for p0 in starts:
+        result = minimize(objective, p0, method='SLSQP', bounds=bounds,
+                          constraints=[{'type': 'ineq', 'fun': stability}])
+        feasible = stability(result.x) >= -1e-6
+        print(f"  start {p0} -> {result.x}, error coeff {result.fun:.6g}, feasible={feasible}")
+        if feasible:
+            if best is None or result.fun < best.fun:
+                best = result
+
+    return best
 
 
 def get_leading_error_coefficient(tableau, p, weights):
