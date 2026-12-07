@@ -83,6 +83,8 @@ Note that the integrator assumes that all methods are the same size (i.e. have t
 
 - rtol: The relative tolerance to use if all supplied tableau are `EmbeddedTableau`
 - atol: The abolute tolerance to use if all supplied tableau are `EmbeddedTableau`
+- track_rejects: Whether or not to track how many steps were rejected by the solver. (Default: `False`)
+  - When set to `True`, the function will return a tuple: (the approximate value of y at tf, the number of rejected steps), as opposed to only the approximate value of y at tf.
 
 ### Dynamic Linearization
 
