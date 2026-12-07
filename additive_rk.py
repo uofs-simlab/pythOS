@@ -22,8 +22,11 @@ def ark_step(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=False, orde
         args = ()
     if 'method' not in kwargs:
         kwargs['method'] = 'krylov'
+
+    rejects = -1
     
     while not accept:
+        rejects += 1
         for i in range(methods[0]._b.size):
             sol = root(root_func, y0.view(np.float64), args = (f, step, y0, t0, methods, ki, i, args), **kwargs)
             if not sol.success:
@@ -44,7 +47,7 @@ def ark_step(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=False, orde
             step = compute_time(err, order, step_old)
         else:
             accept = True
-    return step, step_old, y_out
+    return step, step_old, y_out, rejects
 
 def ark_step_explicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=False, order=None, J=None, **kwargs):
     """
@@ -61,7 +64,10 @@ def ark_step_explicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=Fa
     if 'method' not in kwargs:
         kwargs['method'] = 'krylov'
     
+    rejects = -1
+    
     while not accept:
+        rejects += 1
         for i in range(methods[0]._b.size):
             # sol = root(root_func, y0.view(np.float64), args = (f, step, y0, t0, methods, ki, i, args), **kwargs)
             Y = y0 + step * sum([np.dot(ki[j], methods[j]._a[i]) for j in range(len(f))])
@@ -84,7 +90,7 @@ def ark_step_explicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=Fa
             step = compute_time(err, order, step_old)
         else:
             accept = True
-    return step, step_old, y_out
+    return step, step_old, y_out, rejects
 
 
 def ark_step_implicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=False, order=None, J = None, **kwargs):
@@ -102,7 +108,11 @@ def ark_step_implicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=Fa
     if 'method' not in kwargs:
         kwargs['method'] = 'krylov'
     
+    rejects = -1
+
     while not accept:
+        rejects += 1
+
         Y = np.array([y0 for i in range(methods[0]._b.size)]).transpose().flatten(order='F').view(np.float64)
 
         sol = root(root_func_implicit, Y, args=(f, step, y0, t0, methods, args), **kwargs)
@@ -128,7 +138,7 @@ def ark_step_implicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=Fa
             step = compute_time(err, order, step_old)
         else:
             accept = True
-    return step, step_old, y_out
+    return step, step_old, y_out, rejects
 
 def root_func(Y, f, step, y0, t0, methods, ki, i, args):
     # root finding for ARK methods that have no fully implicit components
@@ -163,7 +173,12 @@ def ark_step_fem(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control = False
         f_list.append(replace(fi, {tf: test_f}))
     f = f_list
     ts = Constant(t0)
+
+    rejects = -1
+
     while not accept:
+        rejects += 1
+
         for i in range(methods[0]._b.size):
             Y = Function(y0)
             F2 = inner((Y - y0) / step, test_f) * dx
@@ -200,7 +215,7 @@ def ark_step_fem(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control = False
         else:
             accept = True
     y0.assign(y_out)
-    return step, step_old, y0
+    return step, step_old, y0, rejects
 
 
 def ark_step_implicit_fem(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control=False, order=None, bc = None, solver_parameters={}):
@@ -221,7 +236,12 @@ def ark_step_implicit_fem(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, contro
     test_b = TestFunction(Vbig)
     N = len(y0.function_space())
     y_save = Function(y0)
+
+    rejects = -1
+
     while not accept:
+        rejects += 1
+
         Yis = Function(Vbig)
         F = 0
         ys = split(y0)
@@ -303,7 +323,7 @@ def ark_step_implicit_fem(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, contro
         else:
             accept = True
     y0.assign(y_out)
-    return step, step_old, y0
+    return step, step_old, y0, rejects
 
 def ark_step_fem_explicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, control = False, order=None, bc=None, **kwargs):
     ki = [[None for _ in range(methods[0]._b.size)] for _ in range(len(f))]
@@ -317,7 +337,11 @@ def ark_step_fem_explicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, contro
     f = f_list
     ts = Constant(t0)
 
+    rejects = -1
+
     while not accept:
+        rejects += 1
+
         for i in range(methods[0]._b.size):
             Y = Function(y0)
             for j in range(i):
@@ -348,11 +372,11 @@ def ark_step_fem_explicit(f, step, y0, t0, methods, rtol=1e-3, atol=1e-6, contro
         else:
             accept = True
     y0.assign(y_out)
-    return step, step_old, y0
+    return step, step_old, y0, rejects
 
 
 
-def ark_solve(functions, dt, y0, t0, tf, methods, rtol=1e-3, atol=1e-6, bc=None, solver_parameters={}, fname=None, save_steps = 0, jacobian = None):
+def ark_solve(functions, dt, y0, t0, tf, methods, rtol=1e-3, atol=1e-6, bc=None, solver_parameters={}, fname=None, save_steps = 0, jacobian = None, track_rejects=False):
     """ This function uses an additive runge kutta method to solve a differential equation
     -----
     Inputs:
@@ -439,16 +463,17 @@ def ark_solve(functions, dt, y0, t0, tf, methods, rtol=1e-3, atol=1e-6, bc=None,
             f = open(fname, 'wb')
             np.savetxt(f, [[t] + [x for x in y0]], delimiter=',')
         saved = t
-    
+    total_rejects = 0
     while t < tf:
         if fem:
-            dt_new, dt, y0 = step(functions, dt, y0, t0, methods, rtol=rtol, atol=atol, order=order, control=control, bc=bc, solver_parameters=solver_parameters)
+            dt_new, dt, y0, rejects = step(functions, dt, y0, t0, methods, rtol=rtol, atol=atol, order=order, control=control, bc=bc, solver_parameters=solver_parameters)
         else:
             J = None
             if jacobian is not None:
                 J = jacobian(t0, y0)
-            dt_new, dt, y0 = step(functions, dt, y0, t0, methods, rtol=rtol, atol=atol, order=order, control=control, J = J, **solver_parameters)
+            dt_new, dt, y0, rejects = step(functions, dt, y0, t0, methods, rtol=rtol, atol=atol, order=order, control=control, J = J, **solver_parameters)
         t += dt
+        total_rejects += rejects
         if isinstance(t0, Constant):
             t0.assign(t)
         else:
@@ -482,6 +507,8 @@ def ark_solve(functions, dt, y0, t0, tf, methods, rtol=1e-3, atol=1e-6, bc=None,
         else:
             np.savetxt(f, [[t] + [x for x in y0]], delimiter=',')
         
-
-    return y0
+    if track_rejects:
+        return y0, total_rejects
+    else:
+        return y0
 
