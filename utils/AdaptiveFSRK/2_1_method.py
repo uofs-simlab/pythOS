@@ -2,6 +2,31 @@ from src import fsrk, utils
 from sympy import *
 
 
+config = {
+    "stage_parts": [1, 2, 1, 2],                            # Which part is evaluated for each stage (f1 or f2)
+    "lower_order_c": [1, 1],                                # c for the lower order method
+    "lower_order_A1": [                                     # A1 for the lower order method
+        [1, 0],
+        [1, 0]
+    ],
+    "lower_order_A2": [                                     # A2 for the lower order method
+        [0, 0],
+        [0, 1]
+    ],
+    "lower_order_b1": [1, 0],                               # b1 for the lower order method
+    "lower_order_b2": [0, 1],                               # b2 for the lower order method
+    "order": 2,                                             # Order of the result higher order method
+    "stage_order": 1,                                       # Order of stages in the result higher order method
+    "stage_rows": {(1, 1): None, (1, 2): [2, 4]},           # Which rows the stage order conditions apply to. Keyed as (q, part) where q is the stage order of the condition. None means all rows.
+    "free": ["a_33", "a_43", "a_44", "b_3", "b_4"],         # Parameters that should remain free after solving order + stage order conditions
+    "l_stable": True,                                       # Should we try to obtain nearly L-stable behaviour?
+    "fixed_unknowns": {},                                   # Used to fix specific unknowns to specific values
+    "error_weights": [2, 2, 2, 2, 1, 1, 1, 1, 4, 4, 1, 1, 4, 4], # How much each error condition is weighted when measuring the method's error
+    "bounds": {"b_3": (0.05, 10.0)},                        # Allowed range for remaining unknowns in the final search
+    "max_denom": 20,                                        # The final search gives decimals, and each one will be rounded to the nearest fraction with a max denominator of max_denom
+}
+
+
 # The tableau we expect to get. Taken directly from the Portero paper.
 # This is not used at all in calculations, it is only used to compare at the very end.
 expected_tableau = fsrk.AdaptiveFSRKTableau(
